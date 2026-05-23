@@ -6,7 +6,7 @@
 
 </div>
 
-![Harry](images/Avowed_Inframaterialist.jpg)
+![Family_Portrait](images/Family_Portrait.jpg)
 
 ---
 
