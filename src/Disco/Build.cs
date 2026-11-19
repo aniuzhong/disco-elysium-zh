@@ -12,8 +12,8 @@ public static partial class Build
     public static void Run(string rootDir)
     {
         var dataDir = Path.Combine(rootDir, "data");
-        var chineseBundlePath = Path.Combine(rootDir, "assets", "lockits", "chinese_0");
-        var outputPath = Path.Combine(rootDir, "build", "chinese");
+        var chineseBundlePath = BaselinePaths.ChineseBundlePath(rootDir);
+        var outputPath = BaselinePaths.BuildPath(rootDir);
 
         Console.WriteLine($"Loading translations: {dataDir}");
         var entries = TsvIO.ReadDir(dataDir);

@@ -9,7 +9,7 @@ public static class Diff
     public static void Run(string rootDir)
     {
         var manager = new AssetsManager();
-        var originalZh = Extract.ExtractChinese(manager, Path.Combine(rootDir, "assets", "lockits", "chinese_0"));
+        var originalZh = Extract.ExtractChinese(manager, BaselinePaths.ChineseBundlePath(rootDir));
         manager.UnloadAll();
 
         Console.WriteLine($"Original ZH terms: {originalZh.Count:N0}");
@@ -36,7 +36,8 @@ public static class Diff
         Console.WriteLine($"  Matched:    {matched:N0}");
         Console.WriteLine($"  Changed:    {changed:N0}");
 
-        var outputPath = Path.Combine(rootDir, "build", "diff.md");
+        var outputPath = BaselinePaths.DiffPath(rootDir);
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         using var writer = new StreamWriter(outputPath, false, new UTF8Encoding(true));
 
         writer.WriteLine($"# Translation Diff\n");

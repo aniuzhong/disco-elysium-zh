@@ -7,7 +7,6 @@ namespace Disco;
 public static partial class Extract
 {
     const string DataDir = "data";
-    const string AssetsDir = "assets";
 
     [GeneratedRegex(@"(0x[0-9A-Fa-f]+)")]
     private static partial Regex ArticyIdRegex();
@@ -21,8 +20,8 @@ public static partial class Extract
 
     public static void Run(string rootDir)
     {
-        var dialogueBundlePath = FindDialogueBundle(Path.Combine(rootDir, AssetsDir));
-        var chineseBundlePath = Path.Combine(rootDir, AssetsDir, "lockits", "chinese_0");
+        var dialogueBundlePath = BaselinePaths.DialogueBundlePath(rootDir);
+        var chineseBundlePath = BaselinePaths.ChineseBundlePath(rootDir);
 
         Console.WriteLine($"Dialogue bundle: {Path.GetFileName(dialogueBundlePath)}");
         Console.WriteLine($"Chinese bundle:  {Path.GetFileName(chineseBundlePath)}");
@@ -231,14 +230,6 @@ public static partial class Extract
                 return f["value"].AsString;
         }
         return null;
-    }
-
-    static string FindDialogueBundle(string assetsDir)
-    {
-        var bundles = Directory.GetFiles(assetsDir, "dialoguebundle*");
-        if (bundles.Length == 0)
-            throw new FileNotFoundException($"No dialoguebundle found in {assetsDir}");
-        return bundles[0];
     }
 
     static string EscapeTsv(string s)

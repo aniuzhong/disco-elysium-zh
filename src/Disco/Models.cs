@@ -41,3 +41,28 @@ public static class TsvIO
         return entries;
     }
 }
+
+public static class BaselinePaths
+{
+    public static string AssetsDir(string rootDir) =>
+        Path.Combine(rootDir, "assets");
+
+    public static string ChineseBundlePath(string rootDir) =>
+        Path.Combine(AssetsDir(rootDir), "lockits", "chinese_0");
+
+    public static string DialogueBundlePath(string rootDir)
+    {
+        var bundles = Directory.GetFiles(AssetsDir(rootDir), "dialoguebundle*");
+        if (bundles.Length == 0)
+            throw new FileNotFoundException("No dialoguebundle found in assets");
+        if (bundles.Length > 1)
+            throw new InvalidDataException("Multiple dialoguebundles found in assets");
+        return bundles[0];
+    }
+
+    public static string BuildPath(string rootDir) =>
+        Path.Combine(rootDir, "build", "chinese");
+
+    public static string DiffPath(string rootDir) =>
+        Path.Combine(rootDir, "build", "diff.md");
+}
