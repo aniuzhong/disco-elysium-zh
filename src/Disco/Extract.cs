@@ -11,13 +11,6 @@ public static partial class Extract
     [GeneratedRegex(@"(0x[0-9A-Fa-f]+)")]
     private static partial Regex ArticyIdRegex();
 
-    private static readonly string[] TermTypes =
-    {
-        "Dialogue Text", "Alternate1", "Alternate2", "Alternate3", "Alternate4",
-        "tooltip1", "tooltip2", "tooltip3", "tooltip4", "tooltip5",
-        "tooltip6", "tooltip7", "tooltip8", "tooltip9", "tooltip10"
-    };
-
     public static void Run(string rootDir)
     {
         var dialogueBundlePath = BaselinePaths.DialogueBundlePath(rootDir);
@@ -34,16 +27,7 @@ public static partial class Extract
         var zhMap = ExtractChinese(manager, chineseBundlePath);
         Console.WriteLine($"  ZH terms:   {zhMap.Count:N0}");
 
-        // Merge by (ArticyId, TermType)
-        int matched = 0;
-        foreach (var entry in enEntries)
-        {
-            if (zhMap.TryGetValue((entry.ArticyId, entry.TermType), out var zh))
-            {
-                entry.Zh = zh;
-                matched++;
-            }
-        }
+        var matched = Merge(enEntries, zhMap);
         Console.WriteLine($"  Matched:    {matched:N0} / {enEntries.Count:N0} ({matched * 100.0 / enEntries.Count:F1}%)");
 
         // Group by convTitle prefix
@@ -72,6 +56,33 @@ public static partial class Extract
         Console.WriteLine($"\nOutput: {fileCount} files -> {outputDir}");
 
         manager.UnloadAll();
+    }
+
+    public static List<DialogueEntry> ExtractEntries(
+        string dialogueBundlePath, string chineseBundlePath)
+    {
+        var manager = new AssetsManager();
+        var entries = ExtractEnglish(manager, dialogueBundlePath);
+        var zhMap = ExtractChinese(manager, chineseBundlePath);
+        Merge(entries, zhMap);
+        manager.UnloadAll();
+        return entries;
+    }
+
+    static int Merge(
+        List<DialogueEntry> entries,
+        Dictionary<(string ArticyId, string TermType), string> zhMap)
+    {
+        int matched = 0;
+        foreach (var entry in entries)
+        {
+            if (zhMap.TryGetValue((entry.ArticyId, entry.TermType), out var zh))
+            {
+                entry.Zh = zh;
+                matched++;
+            }
+        }
+        return matched;
     }
 
     static List<DialogueEntry> ExtractEnglish(AssetsManager manager, string bundlePath)

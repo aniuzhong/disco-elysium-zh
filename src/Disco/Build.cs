@@ -24,6 +24,24 @@ public static partial class Build
         Console.WriteLine($"  {trans.Count:N0} entries");
 
         Console.WriteLine($"Loading original bundle: {chineseBundlePath}");
+        var updated = Apply(trans, chineseBundlePath, outputPath);
+
+        if (updated == 0)
+        {
+            Console.WriteLine("  No changes.");
+            return;
+        }
+
+        var outSize = new FileInfo(outputPath).Length;
+        Console.WriteLine($"\nSaved: {outputPath} ({outSize:N0} bytes)");
+        Console.WriteLine($"Total terms updated: {updated}");
+    }
+
+    public static int Apply(
+        IReadOnlyDictionary<(string ArticyId, string TermType), string> translations,
+        string chineseBundlePath,
+        string outputPath)
+    {
         var manager = new AssetsManager();
         var bunInst = manager.LoadBundleFile(chineseBundlePath, true);
         var bun = bunInst.file;
@@ -53,7 +71,7 @@ public static partial class Build
                 var articy = m.Groups[1].Value;
                 var termType = termKey.Split('/')[0];
 
-                if (!trans.TryGetValue((articy, termType), out var newZh))
+                if (!translations.TryGetValue((articy, termType), out var newZh))
                     continue;
 
                 var langs = term["Languages"]["Array"];
@@ -75,23 +93,22 @@ public static partial class Build
 
         if (updated == 0)
         {
-            Console.WriteLine("  No changes.");
             manager.UnloadAll();
-            return;
+            return 0;
         }
 
         bun.BlockAndDirInfo.DirectoryInfos[0].SetNewData(afile);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        var outputDir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(outputDir))
+            Directory.CreateDirectory(outputDir);
+
         using (var writer = new AssetsFileWriter(outputPath))
         {
             bun.Write(writer);
         }
 
-        var outSize = new FileInfo(outputPath).Length;
-        Console.WriteLine($"\nSaved: {outputPath} ({outSize:N0} bytes)");
-        Console.WriteLine($"Total terms updated: {updated}");
-
         manager.UnloadAll();
+        return updated;
     }
 }

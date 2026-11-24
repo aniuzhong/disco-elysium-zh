@@ -1,0 +1,11 @@
+build/
+bin/
+obj/
+TestResults/
+
+.vs/
+.idea/
+*.user
+
+.claude/
+.devin/
