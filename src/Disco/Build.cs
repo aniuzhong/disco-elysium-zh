@@ -1,14 +1,10 @@
-using System.Text.RegularExpressions;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 
 namespace Disco;
 
-public static partial class Build
+public static class Build
 {
-    [GeneratedRegex(@"(0x[0-9A-Fa-f]+)")]
-    private static partial Regex ArticyIdRegex();
-
     public static void Run(string rootDir)
     {
         var dataDir = Path.Combine(rootDir, "data");
@@ -43,72 +39,69 @@ public static partial class Build
         string outputPath)
     {
         var manager = new AssetsManager();
-        var bunInst = manager.LoadBundleFile(chineseBundlePath, true);
-        var bun = bunInst.file;
-        var afileInst = manager.LoadAssetsFileFromBundle(bunInst, 0, false);
-        var afile = afileInst.file;
-
-        int updated = 0;
-        foreach (var info in afile.Metadata.AssetInfos)
+        try
         {
-            var bf = manager.GetBaseField(afileInst, info);
-            if (bf == null) continue;
+            var bunInst = manager.LoadBundleFile(chineseBundlePath, true);
+            var bun = bunInst.file;
+            var afileInst = manager.LoadAssetsFileFromBundle(bunInst, 0, false);
+            var afile = afileInst.file;
 
-            var mName = bf["m_Name"].AsString;
-            if (mName != "DialoguesLockitChinese" && mName != "GeneralLockitChinese")
-                continue;
-
-            var termsArr = bf["mSource"]["mTerms"]["Array"];
-            int localUpdated = 0;
-
-            foreach (var term in termsArr.Children)
+            int updated = 0;
+            foreach (var info in afile.Metadata.AssetInfos)
             {
-                var termKey = term["Term"].AsString;
-                var m = ArticyIdRegex().Match(termKey);
-                if (!m.Success)
+                var bf = manager.GetBaseField(afileInst, info);
+                if (bf == null) continue;
+
+                var mName = bf["m_Name"].AsString;
+                if (mName != "DialoguesLockitChinese" && mName != "GeneralLockitChinese")
                     continue;
 
-                var articy = m.Groups[1].Value;
-                var termType = termKey.Split('/')[0];
+                int localUpdated = 0;
 
-                if (!translations.TryGetValue((articy, termType), out var newZh))
-                    continue;
-
-                var langs = term["Languages"]["Array"];
-                var oldZh = langs.Children.Count > 0 ? langs.Children[0].AsString : "";
-                if (oldZh != newZh)
+                foreach (var term in bf["mSource"]["mTerms"]["Array"].Children)
                 {
-                    langs.Children[0].AsString = newZh;
-                    localUpdated++;
+                    if (!TermKey.TryParse(term["Term"].AsString, out var articy, out var termType))
+                        continue;
+
+                    if (!translations.TryGetValue((articy, termType), out var newZh))
+                        continue;
+
+                    var langs = term["Languages"]["Array"];
+                    var oldZh = langs.Children.Count > 0 ? langs.Children[0].AsString : "";
+                    if (oldZh != newZh)
+                    {
+                        langs.Children[0].AsString = newZh;
+                        localUpdated++;
+                    }
+                }
+
+                if (localUpdated > 0)
+                {
+                    info.SetNewData(bf.WriteToByteArray(false));
+                    Console.WriteLine($"  {mName}: {localUpdated} terms updated");
+                    updated += localUpdated;
                 }
             }
 
-            if (localUpdated > 0)
-            {
-                info.SetNewData(bf.WriteToByteArray(false));
-                Console.WriteLine($"  {mName}: {localUpdated} terms updated");
-                updated += localUpdated;
-            }
-        }
+            if (updated == 0)
+                return 0;
 
-        if (updated == 0)
+            bun.BlockAndDirInfo.DirectoryInfos[0].SetNewData(afile);
+
+            var outputDir = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrEmpty(outputDir))
+                Directory.CreateDirectory(outputDir);
+
+            using (var writer = new AssetsFileWriter(outputPath))
+            {
+                bun.Write(writer);
+            }
+
+            return updated;
+        }
+        finally
         {
             manager.UnloadAll();
-            return 0;
         }
-
-        bun.BlockAndDirInfo.DirectoryInfos[0].SetNewData(afile);
-
-        var outputDir = Path.GetDirectoryName(outputPath);
-        if (!string.IsNullOrEmpty(outputDir))
-            Directory.CreateDirectory(outputDir);
-
-        using (var writer = new AssetsFileWriter(outputPath))
-        {
-            bun.Write(writer);
-        }
-
-        manager.UnloadAll();
-        return updated;
     }
 }

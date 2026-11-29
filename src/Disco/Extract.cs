@@ -1,15 +1,13 @@
-using System.Text.RegularExpressions;
+using System.Text;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 
 namespace Disco;
 
-public static partial class Extract
+public static class Extract
 {
     const string DataDir = "data";
-
-    [GeneratedRegex(@"(0x[0-9A-Fa-f]+)")]
-    private static partial Regex ArticyIdRegex();
+    static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
 
     public static void Run(string rootDir)
     {
@@ -19,19 +17,12 @@ public static partial class Extract
         Console.WriteLine($"Dialogue bundle: {Path.GetFileName(dialogueBundlePath)}");
         Console.WriteLine($"Chinese bundle:  {Path.GetFileName(chineseBundlePath)}");
 
-        var manager = new AssetsManager();
+        var entries = ExtractEntries(
+            dialogueBundlePath, chineseBundlePath, out var zhTerms, out var matched);
 
-        var enEntries = ExtractEnglish(manager, dialogueBundlePath);
-        Console.WriteLine($"  EN entries: {enEntries.Count:N0}");
-
-        var zhMap = ExtractChinese(manager, chineseBundlePath);
-        Console.WriteLine($"  ZH terms:   {zhMap.Count:N0}");
-
-        var matched = Merge(enEntries, zhMap);
-        Console.WriteLine($"  Matched:    {matched:N0} / {enEntries.Count:N0} ({matched * 100.0 / enEntries.Count:F1}%)");
-
-        // Group by convTitle prefix
-        var groups = enEntries.GroupBy(e => Prefix(e.ConvTitle));
+        Console.WriteLine($"  EN entries: {entries.Count:N0}");
+        Console.WriteLine($"  ZH terms:   {zhTerms.Count:N0}");
+        Console.WriteLine($"  Matched:    {matched:N0} / {entries.Count:N0} ({matched * 100.0 / entries.Count:F1}%)");
 
         var outputDir = Path.Combine(rootDir, DataDir);
         Directory.CreateDirectory(outputDir);
@@ -40,33 +31,41 @@ public static partial class Extract
         foreach (var f in Directory.GetFiles(outputDir, "*.tsv"))
             File.Delete(f);
 
+        // Group by convTitle prefix
         int fileCount = 0;
-        foreach (var group in groups.OrderBy(g => g.Key))
+        foreach (var group in entries.GroupBy(e => Prefix(e.ConvTitle)).OrderBy(g => g.Key))
         {
             var filePath = Path.Combine(outputDir, $"{SanitizeFileName(group.Key)}.tsv");
-            using var writer = new StreamWriter(filePath, false, new System.Text.UTF8Encoding(true));
+            using var writer = new StreamWriter(filePath, false, new UTF8Encoding(true));
             writer.WriteLine("ArticyId\tTermType\tConvTitle\tActor\tEn\tZh");
             foreach (var e in group.OrderBy(e => e.ConvTitle).ThenBy(e => e.ArticyId).ThenBy(e => e.TermType))
             {
-                writer.WriteLine($"{e.ArticyId}\t{e.TermType}\t{e.ConvTitle}\t{e.Actor}\t{EscapeTsv(e.En)}\t{EscapeTsv(e.Zh)}");
+                writer.WriteLine($"{e.ArticyId}\t{e.TermType}\t{e.ConvTitle}\t{e.Actor}\t{TsvIO.Escape(e.En)}\t{TsvIO.Escape(e.Zh)}");
             }
             fileCount++;
         }
 
         Console.WriteLine($"\nOutput: {fileCount} files -> {outputDir}");
-
-        manager.UnloadAll();
     }
 
     public static List<DialogueEntry> ExtractEntries(
-        string dialogueBundlePath, string chineseBundlePath)
+        string dialogueBundlePath,
+        string chineseBundlePath,
+        out Dictionary<(string ArticyId, string TermType), string> zhTerms,
+        out int matched)
     {
         var manager = new AssetsManager();
-        var entries = ExtractEnglish(manager, dialogueBundlePath);
-        var zhMap = ExtractChinese(manager, chineseBundlePath);
-        Merge(entries, zhMap);
-        manager.UnloadAll();
-        return entries;
+        try
+        {
+            var entries = ExtractEnglish(manager, dialogueBundlePath);
+            zhTerms = ExtractChinese(manager, chineseBundlePath);
+            matched = Merge(entries, zhTerms);
+            return entries;
+        }
+        finally
+        {
+            manager.UnloadAll();
+        }
     }
 
     static int Merge(
@@ -90,21 +89,10 @@ public static partial class Extract
         var bunInst = manager.LoadBundleFile(bundlePath, true);
         var afileInst = manager.LoadAssetsFileFromBundle(bunInst, 0, false);
 
-        AssetTypeValueField? deField = null;
-        foreach (var info in afileInst.file.Metadata.AssetInfos)
-        {
-            var bf = manager.GetBaseField(afileInst, info);
-            if (bf != null && bf["m_Name"].AsString == "Disco Elysium")
-            {
-                deField = bf;
-                break;
-            }
-        }
-        if (deField == null)
-        {
-            manager.UnloadAll();
-            throw new InvalidDataException("Disco Elysium MonoBehaviour not found in dialogue bundle");
-        }
+        var deField = afileInst.file.Metadata.AssetInfos
+            .Select(info => manager.GetBaseField(afileInst, info))
+            .FirstOrDefault(bf => bf != null && bf["m_Name"].AsString == "Disco Elysium")
+            ?? throw new InvalidDataException("Disco Elysium MonoBehaviour not found in dialogue bundle");
 
         var actors = new Dictionary<int, string>();
         foreach (var actor in deField["actors"]["Array"].Children)
@@ -130,65 +118,39 @@ public static partial class Extract
                     continue;
 
                 var actorIdStr = GetFieldValue(ef, "Actor") ?? "";
-                var actorName = "";
-                if (int.TryParse(actorIdStr, out var actorId) && actors.TryGetValue(actorId, out var an))
-                    actorName = an;
+                var actorName = int.TryParse(actorIdStr, out var actorId)
+                    && actors.TryGetValue(actorId, out var an)
+                        ? an
+                        : "";
 
-                // Primary: Dialogue Text (with Menu Text fallback for entries lacking dialogue text)
-                var dt = GetFieldValue(ef, "Dialogue Text");
-                var mt = GetFieldValue(ef, "Menu Text");
-                var primary = dt ?? mt;
-                if (!string.IsNullOrEmpty(primary))
+                void AddEntry(string termType, string? text)
                 {
+                    if (string.IsNullOrEmpty(text))
+                        return;
                     entries.Add(new DialogueEntry
                     {
                         ArticyId = articyId,
-                        TermType = "Dialogue Text",
+                        TermType = termType,
                         ConvTitle = convTitle,
                         Actor = actorName,
-                        En = primary,
+                        En = text,
                         Zh = ""
                     });
                 }
 
+                // Primary: Dialogue Text (with Menu Text fallback for entries lacking dialogue text)
+                AddEntry("Dialogue Text",
+                    GetFieldValue(ef, "Dialogue Text") ?? GetFieldValue(ef, "Menu Text"));
+
                 // Alternates and tooltips — each comes from a same-named PixelCrushers field
                 for (int i = 1; i <= 4; i++)
-                {
-                    var alt = GetFieldValue(ef, $"Alternate{i}");
-                    if (!string.IsNullOrEmpty(alt))
-                    {
-                        entries.Add(new DialogueEntry
-                        {
-                            ArticyId = articyId,
-                            TermType = $"Alternate{i}",
-                            ConvTitle = convTitle,
-                            Actor = actorName,
-                            En = alt,
-                            Zh = ""
-                        });
-                    }
-                }
+                    AddEntry($"Alternate{i}", GetFieldValue(ef, $"Alternate{i}"));
 
                 for (int i = 1; i <= 10; i++)
-                {
-                    var tt = GetFieldValue(ef, $"tooltip{i}");
-                    if (!string.IsNullOrEmpty(tt))
-                    {
-                        entries.Add(new DialogueEntry
-                        {
-                            ArticyId = articyId,
-                            TermType = $"tooltip{i}",
-                            ConvTitle = convTitle,
-                            Actor = actorName,
-                            En = tt,
-                            Zh = ""
-                        });
-                    }
-                }
+                    AddEntry($"tooltip{i}", GetFieldValue(ef, $"tooltip{i}"));
             }
         }
 
-        manager.UnloadAll();
         return entries;
     }
 
@@ -198,7 +160,7 @@ public static partial class Extract
         var bunInst = manager.LoadBundleFile(bundlePath, true);
         var afileInst = manager.LoadAssetsFileFromBundle(bunInst, 0, false);
 
-        var zhMap = new Dictionary<(string, string), string>();
+        var zhMap = new Dictionary<(string ArticyId, string TermType), string>();
 
         foreach (var info in afileInst.file.Metadata.AssetInfos)
         {
@@ -212,41 +174,21 @@ public static partial class Extract
 
             foreach (var term in mSource["mTerms"]["Array"].Children)
             {
-                var termKey = term["Term"].AsString;
-                var m = ArticyIdRegex().Match(termKey);
-                if (!m.Success)
+                if (!TermKey.TryParse(term["Term"].AsString, out var articy, out var termType))
                     continue;
 
-                var articy = m.Groups[1].Value;
-                var termType = termKey.Split('/')[0];
                 var langs = term["Languages"]["Array"];
                 var zh = langs.Children.Count > 0 ? langs.Children[0].AsString : "";
-
-                var key = (articy, termType);
-                if (!zhMap.ContainsKey(key))
-                    zhMap[key] = zh;
+                zhMap.TryAdd((articy, termType), zh);
             }
         }
 
-        manager.UnloadAll();
         return zhMap;
     }
 
     /// PixelCrushers field arrays use {title, value} pairs.
-    static string? GetFieldValue(AssetTypeValueField fieldsArray, string targetTitle)
-    {
-        foreach (var f in fieldsArray.Children)
-        {
-            if (f["title"].AsString == targetTitle)
-                return f["value"].AsString;
-        }
-        return null;
-    }
-
-    static string EscapeTsv(string s)
-    {
-        return (s ?? "").Replace("\t", " ").Replace("\n", "\\n");
-    }
+    static string? GetFieldValue(AssetTypeValueField fieldsArray, string targetTitle) =>
+        fieldsArray.Children.Find(f => f["title"].AsString == targetTitle)?["value"].AsString;
 
     static string Prefix(string convTitle)
     {
@@ -254,13 +196,7 @@ public static partial class Extract
         return idx > 0 ? convTitle[..idx] : "_other";
     }
 
-    static string SanitizeFileName(string prefix)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var chars = prefix.ToCharArray();
-        for (int i = 0; i < chars.Length; i++)
-            if (Array.IndexOf(invalid, chars[i]) >= 0)
-                chars[i] = '_';
-        return new string(chars).Trim();
-    }
+    static string SanitizeFileName(string prefix) =>
+        new string(prefix.Select(c => Array.IndexOf(InvalidFileNameChars, c) >= 0 ? '_' : c).ToArray())
+            .Trim();
 }

@@ -1,11 +1,10 @@
-using System.Text.RegularExpressions;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 using Xunit;
 
 namespace Disco.Tests.Fidelity;
 
-public partial class PipelineConsistency
+public class PipelineConsistency
 {
     private static readonly string RootDir = FindRootDir();
     private static string DialoguePath() =>
@@ -20,11 +19,8 @@ public partial class PipelineConsistency
             .OrderBy(e => e.ConvTitle).ThenBy(e => e.ArticyId).ThenBy(e => e.TermType)
             .ToList();
 
-        var manager = new AssetsManager();
-        var zhMap = Extract.ExtractChinese(manager, ChinesePath());
-        manager.UnloadAll();
-
-        var actual = Extract.ExtractEntries(DialoguePath(), ChinesePath())
+        var actual = Extract.ExtractEntries(
+                DialoguePath(), ChinesePath(), out var zhMap, out _)
             .OrderBy(e => e.ConvTitle).ThenBy(e => e.ArticyId).ThenBy(e => e.TermType)
             .ToList();
 
@@ -35,7 +31,7 @@ public partial class PipelineConsistency
             Assert.Equal(expected[i].TermType, actual[i].TermType);
             Assert.Equal(expected[i].ConvTitle, actual[i].ConvTitle);
             Assert.Equal(expected[i].Actor, actual[i].Actor);
-            Assert.Equal(expected[i].En.Replace("\\n", "\n").Replace("\\t", "\t"), actual[i].En);
+            Assert.Equal(TsvIO.Unescape(expected[i].En), actual[i].En);
 
             var key = (actual[i].ArticyId, actual[i].TermType);
             Assert.True(zhMap.ContainsKey(key) || expected[i].Zh.Length == 0);
@@ -102,41 +98,49 @@ public partial class PipelineConsistency
 
     // ── Helpers ──
 
+    // Independent verifier: intentionally does not call production ExtractChinese.
     private static Dictionary<(string ArticyId, string TermType), string> ExtractI2Terms(string bundlePath)
     {
-        using var fs = File.OpenRead(bundlePath);
-        return ExtractI2Terms(ReadAllBytes(fs));
-    }
-
-    private static Dictionary<(string ArticyId, string TermType), string> ExtractI2Terms(byte[] bundleBytes)
-    {
         var manager = new AssetsManager();
-        using var ms = new MemoryStream(bundleBytes);
-        var bunInst = manager.LoadBundleFile(ms, "temp.bundle", true);
+        var bunInst = manager.LoadBundleFile(bundlePath, true);
         var afileInst = manager.LoadAssetsFileFromBundle(bunInst, 0, false);
-        var terms = new Dictionary<(string, string), string>();
+        var terms = new Dictionary<(string ArticyId, string TermType), string>();
+
         foreach (var info in afileInst.file.Metadata.AssetInfos)
         {
             var bf = manager.GetBaseField(afileInst, info);
             if (bf == null) continue;
-            var ms2 = bf["mSource"];
-            if (ms2.IsDummy || ms2["mTerms"].IsDummy) continue;
-            foreach (var term in ms2["mTerms"]["Array"].Children)
+            var mSource = bf["mSource"];
+            if (mSource.IsDummy || mSource["mTerms"].IsDummy) continue;
+
+            foreach (var term in mSource["mTerms"]["Array"].Children)
             {
-                var key = term["Term"].AsString;
-                var m = ArticyRegex().Match(key);
-                if (!m.Success) continue;
-                var art = m.Groups[1].Value;
-                var termType = key.Split('/')[0];
-                var val = term["Languages"]["Array"].Children.Count > 0
-                    ? term["Languages"]["Array"].Children[0].AsString : "";
-                var pair = (art, termType);
-                if (!terms.ContainsKey(pair))
-                    terms[pair] = val;
+                if (!TermKey.TryParse(term["Term"].AsString, out var articy, out var termType))
+                    continue;
+
+                var langs = term["Languages"]["Array"];
+                var zh = langs.Children.Count > 0 ? langs.Children[0].AsString : "";
+                terms.TryAdd((articy, termType), zh);
             }
         }
+
         manager.UnloadAll();
         return terms;
+    }
+
+    private static Dictionary<(string ArticyId, string TermType), string> ExtractI2Terms(byte[] bundleBytes)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"disco-test-{Guid.NewGuid():N}.bundle");
+        try
+        {
+            File.WriteAllBytes(path, bundleBytes);
+            return ExtractI2Terms(path);
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
     }
 
     private static byte[]? BuildWithEdits(string bundlePath,
@@ -156,26 +160,6 @@ public partial class PipelineConsistency
         }
     }
 
-    [GeneratedRegex(@"(0x[0-9A-Fa-f]+)")]
-    private static partial Regex ArticyRegex();
-
-    private static byte[] ReadAllBytes(Stream s)
-    {
-        using var ms = new MemoryStream();
-        s.CopyTo(ms);
-        return ms.ToArray();
-    }
-
-    private static string FindRootDir()
-    {
-        var dir = Environment.CurrentDirectory;
-        while (dir != null)
-        {
-            if (File.Exists(Path.Combine(dir, "assets", "lockits", "chinese_0"))) return dir;
-            var p = Path.GetDirectoryName(dir);
-            if (p == dir) break;
-            dir = p;
-        }
-        throw new("Root not found");
-    }
+    private static string FindRootDir() =>
+        RepositoryRoot.Find() ?? throw new("Root not found");
 }

@@ -25,22 +25,24 @@ public static class Diff
                 continue;
             matched++;
 
-            var oldZhNorm = EscapeTsv(oldZh);
-            if (oldZhNorm == EscapeTsv(e.Zh))
+            var oldZhNorm = TsvIO.Escape(oldZh);
+            var newZhNorm = TsvIO.Escape(e.Zh);
+            if (oldZhNorm == newZhNorm)
                 continue;
 
             changed++;
-            diffs.Add((e.ArticyId, e.TermType, e.ConvTitle, e.Actor, e.En, oldZhNorm, EscapeTsv(e.Zh)));
+            diffs.Add((e.ArticyId, e.TermType, e.ConvTitle, e.Actor, e.En, oldZhNorm, newZhNorm));
         }
 
         Console.WriteLine($"  Matched:    {matched:N0}");
         Console.WriteLine($"  Changed:    {changed:N0}");
 
         var outputPath = BaselinePaths.DiffPath(rootDir);
-        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        if (Path.GetDirectoryName(outputPath) is { } outputDir)
+            Directory.CreateDirectory(outputDir);
         using var writer = new StreamWriter(outputPath, false, new UTF8Encoding(true));
 
-        writer.WriteLine($"# Translation Diff\n");
+        writer.WriteLine("# Translation Diff\n");
         writer.WriteLine($"> Total entries: {matched:N0}  |  Changed: {changed:N0}\n");
 
         var groups = diffs.GroupBy(d => (d.ConvTitle, d.Actor))
@@ -70,11 +72,6 @@ public static class Diff
         }
 
         Console.WriteLine($"\nOutput: {outputPath}");
-    }
-
-    static string EscapeTsv(string s)
-    {
-        return (s ?? "").Replace("\t", " ").Replace("\n", "\\n");
     }
 
     static string EscapeMd(string s)
