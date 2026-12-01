@@ -1,0 +1,40 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'data/**'
+      - 'src/**'
+      - 'assets/lockits/**'
+      - 'Disco.slnx'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - run: dotnet test Disco.slnx -c Release
+
+      - name: Build and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dotnet run --project src/Disco -c Release -- build
+          if (!(Test-Path build/chinese)) { Write-Host 'No changes.'; exit 0 }
+          gh release view latest *> $null || gh release create latest --title "最新语言包" --notes ""
+          gh release upload latest build/chinese --clobber
